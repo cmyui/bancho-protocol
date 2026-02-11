@@ -14,9 +14,12 @@ pub struct MessageHeader {
 
 impl<'a> BinaryDeserialize<'a> for MessageHeader {
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
-        let message_type = MessageType::read_from(reader)?;
-        let _compress = bool::read_from(reader)?;
-        let args_len = u32::read_from(reader)?;
+        let bytes = reader.next_range_const::<HEADER_SIZE>()?;
+        let message_type = MessageType::try_from(
+            u16::from_le_bytes([bytes[0], bytes[1]])
+        )?;
+        let _compress = bytes[2] == 1;
+        let args_len = u32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
         Ok(Self {
             message_type,
             _compress,
@@ -52,12 +55,11 @@ impl<Args: MessageArgs> ByteSized for Message<'_, Args> {
 
 impl<Args: MessageArgs> BinarySerialize for Message<'_, Args> {
     fn write_to(&self, writer: &mut BinaryWriter) {
-        let msg_id = Args::MESSAGE_TYPE as u16;
-        let args_len = self.0.byte_size() as u32;
-        // header
-        msg_id.write_to(writer);
-        writer.write_byte(0);
-        args_len.write_to(writer);
+        let mut header = [0u8; HEADER_SIZE];
+        header[0..2].copy_from_slice(&(Args::MESSAGE_TYPE as u16).to_le_bytes());
+        // header[2] = 0 (compress), already zero
+        header[3..7].copy_from_slice(&(self.0.byte_size() as u32).to_le_bytes());
+        writer.write_const(header);
 
         self.0.write_to(writer);
     }
@@ -68,10 +70,13 @@ impl<Args: MessageArgs> BinarySerialize for Message<'_, Args> {
     {
         let args_size = self.0.byte_size();
         let mut writer = BinaryWriter::with_length(HEADER_SIZE + args_size);
-        let msg_id = Args::MESSAGE_TYPE as u16;
-        msg_id.write_to(&mut writer);
-        writer.write_byte(0);
-        (args_size as u32).write_to(&mut writer);
+
+        let mut header = [0u8; HEADER_SIZE];
+        header[0..2].copy_from_slice(&(Args::MESSAGE_TYPE as u16).to_le_bytes());
+        // header[2] = 0 (compress), already zero
+        header[3..7].copy_from_slice(&(args_size as u32).to_le_bytes());
+        writer.write_const(header);
+
         self.0.write_to(&mut writer);
         writer.data()
     }

@@ -2,43 +2,41 @@ use crate::serde::byte_sized::ByteSized;
 use crate::serde::uleb128::v32;
 
 pub struct BinaryWriter {
-    pub data: Vec<u8>,
+    data: Vec<u8>,
+    ptr: *mut u8,
 }
 
 impl BinaryWriter {
     pub fn with_length(cap: usize) -> Self {
-        Self {
-            data: Vec::with_capacity(cap),
-        }
+        let mut data = Vec::with_capacity(cap);
+        let ptr = data.as_mut_ptr();
+        Self { data, ptr }
     }
 
     #[inline(always)]
     pub fn write_byte(&mut self, v: u8) {
-        debug_assert!(self.data.len() < self.data.capacity());
+        debug_assert!(self.written_len() < self.data.capacity());
         unsafe {
-            let len = self.data.len();
-            std::ptr::write(self.data.as_mut_ptr().add(len), v);
-            self.data.set_len(len + 1);
+            std::ptr::write(self.ptr, v);
+            self.ptr = self.ptr.add(1);
         }
     }
 
     #[inline(always)]
     pub fn write_byte_slice(&mut self, v: &[u8]) {
-        debug_assert!(self.data.len() + v.len() <= self.data.capacity());
+        debug_assert!(self.written_len() + v.len() <= self.data.capacity());
         unsafe {
-            let len = self.data.len();
-            std::ptr::copy_nonoverlapping(v.as_ptr(), self.data.as_mut_ptr().add(len), v.len());
-            self.data.set_len(len + v.len());
+            std::ptr::copy_nonoverlapping(v.as_ptr(), self.ptr, v.len());
+            self.ptr = self.ptr.add(v.len());
         }
     }
 
     #[inline(always)]
     pub fn write_const<const SIZE: usize>(&mut self, array: [u8; SIZE]) {
-        debug_assert!(self.data.len() + SIZE <= self.data.capacity());
+        debug_assert!(self.written_len() + SIZE <= self.data.capacity());
         unsafe {
-            let len = self.data.len();
-            std::ptr::copy_nonoverlapping(array.as_ptr(), self.data.as_mut_ptr().add(len), SIZE);
-            self.data.set_len(len + SIZE);
+            std::ptr::copy_nonoverlapping(array.as_ptr(), self.ptr, SIZE);
+            self.ptr = self.ptr.add(SIZE);
         }
     }
 
@@ -46,7 +44,14 @@ impl BinaryWriter {
         v.write_to(self);
     }
 
-    pub fn data(self) -> Vec<u8> {
+    #[inline(always)]
+    fn written_len(&self) -> usize {
+        unsafe { self.ptr.offset_from(self.data.as_ptr()) as usize }
+    }
+
+    pub fn data(mut self) -> Vec<u8> {
+        let len = self.written_len();
+        unsafe { self.data.set_len(len) };
         self.data
     }
 }
@@ -67,6 +72,7 @@ pub trait BinarySerialize: ByteSized {
 macro_rules! impl_serialize {
     ($t:ty) => {
         impl BinarySerialize for $t {
+            #[inline(always)]
             fn write_to(&self, writer: &mut BinaryWriter) {
                 writer.write_const(self.to_le_bytes())
             }
@@ -85,24 +91,21 @@ impl BinarySerialize for () {
 }
 
 impl BinarySerialize for u8 {
+    #[inline(always)]
     fn write_to(&self, writer: &mut BinaryWriter) {
         writer.write_byte(*self);
     }
 }
 
 impl BinarySerialize for bool {
+    #[inline(always)]
     fn write_to(&self, writer: &mut BinaryWriter) {
-        u8::write_to(
-            &match self {
-                true => 1,
-                _ => 0,
-            },
-            writer,
-        )
+        writer.write_byte(*self as u8);
     }
 }
 
 impl BinarySerialize for str {
+    #[inline(always)]
     fn write_to(&self, writer: &mut BinaryWriter) {
         if self.is_empty() {
             writer.write_byte(0);
@@ -116,6 +119,7 @@ impl BinarySerialize for str {
 }
 
 impl BinarySerialize for String {
+    #[inline(always)]
     fn write_to(&self, writer: &mut BinaryWriter) {
         str::write_to(self, writer)
     }

@@ -111,6 +111,7 @@ pub trait BinaryDeserialize<'a>: Sized {
 macro_rules! impl_deserialize {
     ($t:ty) => {
         impl<'a> BinaryDeserialize<'a> for $t {
+            #[inline(always)]
             fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
                 let bytes = reader.next_range_const::<{ std::mem::size_of::<$t>() }>()?;
                 Ok(<$t>::from_le_bytes(bytes))
@@ -130,12 +131,14 @@ impl BinaryDeserialize<'_> for () {
 }
 
 impl<'a> BinaryDeserialize<'a> for u8 {
+    #[inline(always)]
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
         reader.next()
     }
 }
 
 impl<'a> BinaryDeserialize<'a> for bool {
+    #[inline(always)]
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
         Ok(reader.next()? == 1)
     }
