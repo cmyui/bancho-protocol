@@ -206,10 +206,7 @@ impl TryFrom<u16> for MessageType {
             104 => MessageType::Restricted,
             106 => MessageType::MatchAborted,
             107 => MessageType::SwitchServer,
-            _ => Err(Self::Error::new(
-                ErrorKind::InvalidData,
-                "invalid packet id",
-            ))?,
+            _ => Err(std::io::Error::from(ErrorKind::InvalidData))?,
         })
     }
 }

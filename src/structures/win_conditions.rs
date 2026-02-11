@@ -21,10 +21,7 @@ impl TryFrom<u8> for WinCondition {
             1 => Ok(WinCondition::Accuracy),
             2 => Ok(WinCondition::Combo),
             3 => Ok(WinCondition::ScoreV2),
-            _ => Err(Self::Error::new(
-                ErrorKind::InvalidData,
-                "invalid win condition",
-            )),
+            _ => Err(std::io::Error::from(ErrorKind::InvalidData)),
         }
     }
 }

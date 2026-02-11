@@ -1,5 +1,16 @@
 use crate::serde::uleb128::v32;
-use std::io::Error;
+
+#[cold]
+#[inline(never)]
+pub(crate) fn eof_error() -> std::io::Error {
+    std::io::Error::from(std::io::ErrorKind::UnexpectedEof)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn invalid_data_error() -> std::io::Error {
+    std::io::Error::from(std::io::ErrorKind::InvalidData)
+}
 
 pub struct BinaryReader<'a> {
     stream: &'a [u8],
@@ -34,12 +45,14 @@ impl<'a> BinaryReader<'a> {
         self.stream.len() > self.position + count - 1
     }
 
+    #[inline(always)]
+    pub fn remaining(&self) -> usize {
+        self.stream.len() - self.position
+    }
+
     pub fn next(&mut self) -> std::io::Result<u8> {
         if !self.can_read() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "unexpected end of stream",
-            ));
+            return Err(eof_error());
         }
 
         let r = self.stream[self.position];
@@ -49,10 +62,7 @@ impl<'a> BinaryReader<'a> {
 
     pub fn next_range(&mut self, count: usize) -> std::io::Result<&'a [u8]> {
         if !self.can_read_n(count) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "unexpected end of stream",
-            ));
+            return Err(eof_error());
         }
         let end = self.position + count;
         let r = &self.stream[self.position..end];
@@ -60,12 +70,26 @@ impl<'a> BinaryReader<'a> {
         Ok(r)
     }
 
+    /// # Safety: caller must ensure `self.position < self.stream.len()`
+    #[inline(always)]
+    pub unsafe fn next_unchecked(&mut self) -> u8 {
+        let r = *self.stream.get_unchecked(self.position);
+        self.position += 1;
+        r
+    }
+
+    /// # Safety: caller must ensure `self.position + N <= self.stream.len()`
+    #[inline(always)]
+    pub unsafe fn next_range_const_unchecked<const N: usize>(&mut self) -> [u8; N] {
+        let ptr = self.stream.as_ptr().add(self.position);
+        let r = std::ptr::read_unaligned(ptr as *const [u8; N]);
+        self.position += N;
+        r
+    }
+
     pub fn next_range_const<const N: usize>(&mut self) -> std::io::Result<[u8; N]> {
         if !self.can_read_n(N) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "unexpected end of stream",
-            ));
+            return Err(eof_error());
         }
 
         let end = self.position + N;
@@ -87,6 +111,7 @@ pub trait BinaryDeserialize<'a>: Sized {
 macro_rules! impl_deserialize {
     ($t:ty) => {
         impl<'a> BinaryDeserialize<'a> for $t {
+            #[inline(always)]
             fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
                 let bytes = reader.next_range_const::<{ std::mem::size_of::<$t>() }>()?;
                 Ok(<$t>::from_le_bytes(bytes))
@@ -106,12 +131,14 @@ impl BinaryDeserialize<'_> for () {
 }
 
 impl<'a> BinaryDeserialize<'a> for u8 {
+    #[inline(always)]
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
         reader.next()
     }
 }
 
 impl<'a> BinaryDeserialize<'a> for bool {
+    #[inline(always)]
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
         Ok(reader.next()? == 1)
     }
@@ -129,7 +156,7 @@ impl<'a> BinaryDeserialize<'a> for &'a str {
         let len = v32::read_from(reader)?;
         let bytes = reader.next_range(len.0 as usize)?;
         std::str::from_utf8(bytes)
-            .map_err(|_| Error::new(std::io::ErrorKind::InvalidData, "invalid UTF-8"))
+            .map_err(|_| invalid_data_error())
     }
 }
 

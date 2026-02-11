@@ -20,54 +20,104 @@ impl Debug for v32 {
 }
 
 impl ByteSized for v32 {
+    #[inline(always)]
     fn byte_size(&self) -> usize {
-        // (f64::floor(f64::log2(self.0 as _) / 7.0) + 1.0) as _
-        if (self.0 & 0xFFFFFF80) == 0 {
-            1
-        } else if (self.0 & 0xFFFFC000) == 0 {
-            2
-        } else if (self.0 & 0xFFE00000) == 0 {
-            3
-        } else if (self.0 & 0xF0000000) == 0 {
-            4
-        } else {
-            5
-        }
+        1 + (self.0 >= 0x80) as usize
+            + (self.0 >= 0x4000) as usize
+            + (self.0 >= 0x200000) as usize
+            + (self.0 >= 0x10000000) as usize
     }
 }
 
 impl BinarySerialize for v32 {
+    #[inline(always)]
     fn write_to(&self, writer: &mut BinaryWriter) {
-        let mut v = self.0;
-        loop {
-            let mut b: u8 = (v & 0x7f) as _;
-            v >>= 7;
-            if v == 0 {
-                writer.write_byte(b);
-                return;
-            } else {
-                b |= 0x80;
-                writer.write_byte(b);
-            }
+        let v = self.0;
+        if v < 0x80 {
+            writer.write_byte(v as u8);
+            return;
         }
+        // Multi-byte: branchless computation of remaining bytes
+        let len = self.byte_size();
+        let buf: [u8; 5] = [
+            (v & 0x7f) as u8 | 0x80,
+            ((v >> 7) & 0x7f) as u8 | ((v >= 0x4000) as u8) << 7,
+            ((v >> 14) & 0x7f) as u8 | ((v >= 0x200000) as u8) << 7,
+            ((v >> 21) & 0x7f) as u8 | ((v >= 0x10000000) as u8) << 7,
+            ((v >> 28) & 0x0f) as u8,
+        ];
+        writer.write_byte_slice(&buf[..len]);
     }
 }
 
 impl<'a> BinaryDeserialize<'a> for v32 {
+    #[inline(always)]
     fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
-        let mut r = 0;
-        let mut s = 0;
-        loop {
-            let b = reader.next()?;
-            r |= ((b & 0x7f) as u32) << s;
-            if (b & 0x80) == 0 {
-                break;
+        if reader.remaining() >= 5 {
+            // Fast path: skip per-byte bounds checks
+            unsafe {
+                let b0 = reader.next_unchecked();
+                if b0 & 0x80 == 0 { return Ok(Self(b0 as u32)); }
+                let b1 = reader.next_unchecked();
+                if b1 & 0x80 == 0 {
+                    return Ok(Self((b0 & 0x7f) as u32 | (b1 as u32) << 7));
+                }
+                let b2 = reader.next_unchecked();
+                if b2 & 0x80 == 0 {
+                    return Ok(Self(
+                        (b0 & 0x7f) as u32 | ((b1 & 0x7f) as u32) << 7 | (b2 as u32) << 14,
+                    ));
+                }
+                let b3 = reader.next_unchecked();
+                if b3 & 0x80 == 0 {
+                    return Ok(Self(
+                        (b0 & 0x7f) as u32
+                            | ((b1 & 0x7f) as u32) << 7
+                            | ((b2 & 0x7f) as u32) << 14
+                            | (b3 as u32) << 21,
+                    ));
+                }
+                let b4 = reader.next_unchecked();
+                Ok(Self(
+                    (b0 & 0x7f) as u32
+                        | ((b1 & 0x7f) as u32) << 7
+                        | ((b2 & 0x7f) as u32) << 14
+                        | ((b3 & 0x7f) as u32) << 21
+                        | (b4 as u32) << 28,
+                ))
             }
-
-            s += 7;
+        } else {
+            // Slow path: bounds-checked reads near end of buffer
+            let b0 = reader.next()?;
+            if b0 & 0x80 == 0 { return Ok(Self(b0 as u32)); }
+            let b1 = reader.next()?;
+            if b1 & 0x80 == 0 {
+                return Ok(Self((b0 & 0x7f) as u32 | (b1 as u32) << 7));
+            }
+            let b2 = reader.next()?;
+            if b2 & 0x80 == 0 {
+                return Ok(Self(
+                    (b0 & 0x7f) as u32 | ((b1 & 0x7f) as u32) << 7 | (b2 as u32) << 14,
+                ));
+            }
+            let b3 = reader.next()?;
+            if b3 & 0x80 == 0 {
+                return Ok(Self(
+                    (b0 & 0x7f) as u32
+                        | ((b1 & 0x7f) as u32) << 7
+                        | ((b2 & 0x7f) as u32) << 14
+                        | (b3 as u32) << 21,
+                ));
+            }
+            let b4 = reader.next()?;
+            Ok(Self(
+                (b0 & 0x7f) as u32
+                    | ((b1 & 0x7f) as u32) << 7
+                    | ((b2 & 0x7f) as u32) << 14
+                    | ((b3 & 0x7f) as u32) << 21
+                    | (b4 as u32) << 28,
+            ))
         }
-
-        Ok(Self(r))
     }
 }
 

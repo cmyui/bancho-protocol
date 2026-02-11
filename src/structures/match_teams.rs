@@ -34,10 +34,7 @@ impl TryFrom<u8> for MatchTeam {
             0 => Ok(MatchTeam::None),
             1 => Ok(MatchTeam::Blue),
             2 => Ok(MatchTeam::Red),
-            _ => Err(Self::Error::new(
-                ErrorKind::InvalidData,
-                "invalid match team",
-            )),
+            _ => Err(std::io::Error::from(ErrorKind::InvalidData)),
         }
     }
 }
@@ -63,10 +60,7 @@ impl TryFrom<u8> for MatchTeamType {
             1 => Ok(MatchTeamType::TagCoop),
             2 => Ok(MatchTeamType::Vs),
             3 => Ok(MatchTeamType::TagVs),
-            _ => Err(Self::Error::new(
-                ErrorKind::InvalidData,
-                "invalid team type",
-            )),
+            _ => Err(std::io::Error::from(ErrorKind::InvalidData)),
         }
     }
 }

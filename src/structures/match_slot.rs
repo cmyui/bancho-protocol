@@ -1,5 +1,5 @@
 use crate::serde::byte_sized::ByteSized;
-use crate::serde::deserialize::{BinaryDeserialize, BinaryReader};
+use crate::serde::deserialize::{eof_error, BinaryDeserialize, BinaryReader};
 use crate::serde::serialize::{BinarySerialize, BinaryWriter};
 use crate::structures::{MatchTeam, SlotStatus};
 
@@ -28,32 +28,27 @@ impl Default for MatchSlot {
 
 impl<const N: usize> ByteSized for [MatchSlot; N] {
     fn byte_size(&self) -> usize {
-        self.iter()
-            .filter_map(|slot| {
-                if slot.user_id == 0 {
-                    None
-                } else {
-                    Some(slot.user_id.byte_size())
-                }
-            })
-            .sum::<usize>()
-            + N * 2
+        let mut user_bytes = 0usize;
+        for i in 0..N {
+            if self[i].user_id != 0 {
+                user_bytes += 4;
+            }
+        }
+        N * 2 + user_bytes
     }
 }
 
 impl<const N: usize> BinarySerialize for [MatchSlot; N] {
     fn write_to(&self, writer: &mut BinaryWriter) {
         for i in 0..N {
-            self[i].status.write_to(writer);
+            writer.write_byte(self[i].status.bits());
         }
-
         for i in 0..N {
-            self[i].team.write_to(writer);
+            writer.write_byte(self[i].team as u8);
         }
-
         for i in 0..N {
             if self[i].user_id != 0 {
-                i32::write_to(&self[i].user_id, writer);
+                writer.write_const(self[i].user_id.to_le_bytes());
             }
         }
     }
@@ -64,18 +59,36 @@ impl<'a, const N: usize> BinaryDeserialize<'a> for [MatchSlot; N] {
     where
         Self: Sized,
     {
+        // Minimum: N status bytes + N team bytes
+        if reader.remaining() < N * 2 {
+            return Err(eof_error());
+        }
+
         let mut slots = [MatchSlot::default(); N];
-        for i in 0..N {
-            slots[i].status = SlotStatus::read_from(reader)?;
+
+        unsafe {
+            for i in 0..N {
+                slots[i].status = SlotStatus::from_bits_retain(reader.next_unchecked());
+            }
+            for i in 0..N {
+                slots[i].team = MatchTeam::try_from(reader.next_unchecked())
+                    .map_err(|_| crate::serde::deserialize::invalid_data_error())?;
+            }
         }
 
-        for i in 0..N {
-            slots[i].team = MatchTeam::read_from(reader)?;
-        }
-
-        for i in 0..N {
-            if slots[i].has_user() {
-                slots[i].user_id = i32::read_from(reader)?;
+        // Count occupied slots for upfront bounds check
+        let num_users = slots.iter().filter(|s| s.has_user()).count();
+        if num_users > 0 {
+            if reader.remaining() < num_users * 4 {
+                return Err(eof_error());
+            }
+            unsafe {
+                for i in 0..N {
+                    if slots[i].has_user() {
+                        slots[i].user_id =
+                            i32::from_le_bytes(reader.next_range_const_unchecked::<4>());
+                    }
+                }
             }
         }
 
@@ -363,5 +376,31 @@ mod tests {
         assert_eq!(slot1.status, slot2.status);
         assert_eq!(slot1.team, slot2.team);
         assert_eq!(slot1.user_id, slot2.user_id);
+    }
+
+    #[test]
+    fn test_match_slots_deserialize_eof_base() {
+        // Need 32 bytes minimum (16 status + 16 team), provide 31
+        let data = [0u8; 31];
+        assert!(<[MatchSlot; 16]>::deserialize(&data).is_err());
+    }
+
+    #[test]
+    fn test_match_slots_deserialize_eof_user_ids() {
+        // 32 bytes for status+team, slot 0 has Ready status (needs user_id), but no user_id data
+        let mut data = [0u8; 32];
+        data[0] = SlotStatus::Ready.bits(); // slot 0 status = Ready (has_user = true)
+        // teams are all 0 (MatchTeam::None) - valid
+        // No user_id bytes follow
+        assert!(<[MatchSlot; 16]>::deserialize(&data).is_err());
+    }
+
+    #[test]
+    fn test_match_slots_deserialize_invalid_team() {
+        let mut data = [0u8; 32];
+        // statuses all 0 (Empty) - valid
+        // team byte at index 16 (first team) = 255 (invalid)
+        data[16] = 255;
+        assert!(<[MatchSlot; 16]>::deserialize(&data).is_err());
     }
 }

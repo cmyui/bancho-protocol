@@ -32,7 +32,7 @@ bitflags! {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, BinaryDeserialize, BinarySerialize, ByteSized)]
+#[derive(Debug, Copy, Clone, PartialEq, ByteSized)]
 #[crate_root(crate)]
 pub struct ReplayFrame {
     pub button_state: ButtonState,
@@ -40,6 +40,35 @@ pub struct ReplayFrame {
     pub x: f32,
     pub y: f32,
     pub time: i32,
+}
+
+impl BinarySerialize for ReplayFrame {
+    fn write_to(&self, writer: &mut BinaryWriter) {
+        let mut buf = [0u8; 14];
+        buf[0] = self.button_state.bits();
+        buf[1] = self.taiko_byte;
+        buf[2..6].copy_from_slice(&self.x.to_le_bytes());
+        buf[6..10].copy_from_slice(&self.y.to_le_bytes());
+        buf[10..14].copy_from_slice(&self.time.to_le_bytes());
+        writer.write_const(buf);
+    }
+}
+
+impl<'a> BinaryDeserialize<'a> for ReplayFrame {
+    fn read_from(reader: &mut BinaryReader<'a>) -> std::io::Result<Self> {
+        const SIZE: usize = 1 + 1 + 4 + 4 + 4; // 14 bytes
+        if reader.remaining() < SIZE {
+            return Err(crate::serde::deserialize::eof_error());
+        }
+        unsafe {
+            let button_state = ButtonState::from_bits_retain(reader.next_unchecked());
+            let taiko_byte = reader.next_unchecked();
+            let x = f32::from_le_bytes(reader.next_range_const_unchecked::<4>());
+            let y = f32::from_le_bytes(reader.next_range_const_unchecked::<4>());
+            let time = i32::from_le_bytes(reader.next_range_const_unchecked::<4>());
+            Ok(Self { button_state, taiko_byte, x, y, time })
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, BinaryDeserialize, BinarySerialize, ByteSized)]
@@ -57,7 +86,7 @@ impl TryFrom<u8> for ReplayAction {
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         if value > 8 {
-            Err(Error::new(ErrorKind::InvalidData, "invalid replay action"))
+            Err(Error::from(ErrorKind::InvalidData))
         } else {
             // SAFETY: `ReplayAction` has 9 variants
             Ok(unsafe { std::mem::transmute(value) })
@@ -341,5 +370,12 @@ mod tests {
             let decoded = ReplayAction::deserialize(&bytes).unwrap();
             assert_eq!(action, decoded);
         }
+    }
+
+    #[test]
+    fn test_replay_frame_deserialize_eof() {
+        use crate::serde::BinaryDeserialize;
+        let data = [0u8; 13]; // 14 bytes needed
+        assert!(ReplayFrame::deserialize(&data).is_err());
     }
 }
