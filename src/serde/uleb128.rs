@@ -20,19 +20,12 @@ impl Debug for v32 {
 }
 
 impl ByteSized for v32 {
+    #[inline(always)]
     fn byte_size(&self) -> usize {
-        // (f64::floor(f64::log2(self.0 as _) / 7.0) + 1.0) as _
-        if (self.0 & 0xFFFFFF80) == 0 {
-            1
-        } else if (self.0 & 0xFFFFC000) == 0 {
-            2
-        } else if (self.0 & 0xFFE00000) == 0 {
-            3
-        } else if (self.0 & 0xF0000000) == 0 {
-            4
-        } else {
-            5
-        }
+        1 + (self.0 >= 0x80) as usize
+            + (self.0 >= 0x4000) as usize
+            + (self.0 >= 0x200000) as usize
+            + (self.0 >= 0x10000000) as usize
     }
 }
 

@@ -44,7 +44,7 @@ impl TryFrom<u8> for Action {
             11 => Ok(Action::Lobby),
             12 => Ok(Action::Multiplaying),
             13 => Ok(Action::Direct),
-            _ => Err(Self::Error::new(ErrorKind::InvalidData, "invalid action")),
+            _ => Err(std::io::Error::from(ErrorKind::InvalidData)),
         }
     }
 }

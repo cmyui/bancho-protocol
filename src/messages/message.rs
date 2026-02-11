@@ -51,15 +51,29 @@ impl<Args: MessageArgs> ByteSized for Message<'_, Args> {
 }
 
 impl<Args: MessageArgs> BinarySerialize for Message<'_, Args> {
-    fn write_to(&self, mut writer: &mut BinaryWriter) {
+    fn write_to(&self, writer: &mut BinaryWriter) {
         let msg_id = Args::MESSAGE_TYPE as u16;
         let args_len = self.0.byte_size() as u32;
         // header
+        msg_id.write_to(writer);
+        writer.write_byte(0);
+        args_len.write_to(writer);
+
+        self.0.write_to(writer);
+    }
+
+    fn serialize(&self) -> Vec<u8>
+    where
+        Self: Sized,
+    {
+        let args_size = self.0.byte_size();
+        let mut writer = BinaryWriter::with_length(HEADER_SIZE + args_size);
+        let msg_id = Args::MESSAGE_TYPE as u16;
         msg_id.write_to(&mut writer);
         writer.write_byte(0);
-        args_len.write_to(&mut writer);
-
+        (args_size as u32).write_to(&mut writer);
         self.0.write_to(&mut writer);
+        writer.data()
     }
 }
 

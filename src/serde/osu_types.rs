@@ -56,7 +56,7 @@ where
     {
         let len = P::read_from(reader)?;
         let len = TryInto::<usize>::try_into(len).unwrap();
-        let mut r = vec![];
+        let mut r = Vec::with_capacity(len);
         for _i in 0..len {
             r.push(T::read_from(reader)?);
         }

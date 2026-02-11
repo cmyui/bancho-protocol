@@ -12,16 +12,34 @@ impl BinaryWriter {
         }
     }
 
+    #[inline(always)]
     pub fn write_byte(&mut self, v: u8) {
-        self.data.push(v);
+        debug_assert!(self.data.len() < self.data.capacity());
+        unsafe {
+            let len = self.data.len();
+            std::ptr::write(self.data.as_mut_ptr().add(len), v);
+            self.data.set_len(len + 1);
+        }
     }
 
+    #[inline(always)]
     pub fn write_byte_slice(&mut self, v: &[u8]) {
-        self.data.extend_from_slice(v);
+        debug_assert!(self.data.len() + v.len() <= self.data.capacity());
+        unsafe {
+            let len = self.data.len();
+            std::ptr::copy_nonoverlapping(v.as_ptr(), self.data.as_mut_ptr().add(len), v.len());
+            self.data.set_len(len + v.len());
+        }
     }
 
+    #[inline(always)]
     pub fn write_const<const SIZE: usize>(&mut self, array: [u8; SIZE]) {
-        self.data.extend_from_slice(&array);
+        debug_assert!(self.data.len() + SIZE <= self.data.capacity());
+        unsafe {
+            let len = self.data.len();
+            std::ptr::copy_nonoverlapping(array.as_ptr(), self.data.as_mut_ptr().add(len), SIZE);
+            self.data.set_len(len + SIZE);
+        }
     }
 
     pub fn write<T: BinarySerialize>(&mut self, v: T) {
